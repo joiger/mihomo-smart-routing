@@ -73,22 +73,36 @@
       },
       {
         "name": "🎬 YouTube",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "🎬 Auto-YouTube-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "🎬 YouTube-Reserve",
         "priority": "media",
         "health_check_url": "https://www.youtube.com/generate_204",
+        "default_options": ["🎬 Auto-YouTube-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
           "GEOSITE,youtube",
           "DOMAIN-SUFFIX,youtube.com",
           "DOMAIN-SUFFIX,googlevideo.com",
           "DOMAIN-SUFFIX,ytimg.com",
-          "DOMAIN-SUFFIX,youtu.be"
+          "DOMAIN-SUFFIX,youtu.be",
+          "DOMAIN-SUFFIX,yt.be",
+          "DOMAIN-SUFFIX,ggpht.com",
+          "DOMAIN-SUFFIX,youtube-nocookie.com",
+          "DOMAIN-SUFFIX,yt3.googleusercontent.com",
+          "DOMAIN,youtubei.googleapis.com",
+          "DOMAIN,youtube.googleapis.com"
         ]
       },
       {
         "name": "🎵 SoundCloud",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "🎵 Auto-SoundCloud-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "🎵 SoundCloud-Reserve",
         "priority": "media",
         "health_check_url": "https://soundcloud.com",
+        "default_options": ["🎵 Auto-SoundCloud-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
           "DOMAIN-SUFFIX,soundcloud.com",
           "DOMAIN-SUFFIX,sndcdn.com"
@@ -96,9 +110,13 @@
       },
       {
         "name": "📱 TikTok",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "📱 Auto-TikTok-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "📱 TikTok-Reserve",
         "priority": "fallback",
         "health_check_url": "https://www.tiktok.com",
+        "default_options": ["📱 Auto-TikTok-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
           "GEOSITE,tiktok",
           "DOMAIN-SUFFIX,tiktok.com",
@@ -108,9 +126,13 @@
       },
       {
         "name": "✈️ Telegram",
-        "type": "fallback",
+        "type": "select",
+        "auto_group": "✈️ Auto-TG-Stable",
+        "auto_type": "fallback",
+        "reserve_group": "✈️ TG-Reserve",
         "priority": "telegram",
         "health_check_url": "http://cp.cloudflare.com/generate_204",
+        "default_options": ["✈️ Auto-TG-Stable", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
           "GEOSITE,telegram",
           "DOMAIN-SUFFIX,t.me",
@@ -120,9 +142,13 @@
       },
       {
         "name": "💻 GitHub",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "💻 Auto-GitHub-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "💻 GitHub-Reserve",
         "priority": "dev",
         "health_check_url": "https://github.com",
+        "default_options": ["💻 Auto-GitHub-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
           "GEOSITE,github",
           "DOMAIN-SUFFIX,github.com",

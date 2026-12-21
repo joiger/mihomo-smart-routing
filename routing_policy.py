@@ -41,12 +41,55 @@ def optimize_routing(config, options=None):
     options = options or {}
     groups = config.get('proxy-groups', [])
     existing = {group['name']: group for group in groups}
+
+    # Ensure user-facing category groups are selectable wrappers backed by hidden auto-groups.
+    for cat_name, auto_name in [
+        ('🎬 YouTube', '🎬 Auto-YouTube-Fast'),
+        ('🎵 SoundCloud', '🎵 Auto-SoundCloud-Fast'),
+        ('📱 TikTok', '📱 Auto-TikTok-Fast'),
+        ('✈️ Telegram', '✈️ Auto-TG-Stable'),
+        ('💻 GitHub', '💻 Auto-GitHub-Fast'),
+    ]:
+        cat_grp = existing.get(cat_name)
+        if not cat_grp or cat_grp.get('type') == 'select':
+            continue
+        orig_proxies = [p for p in cat_grp.get('proxies', []) if p != auto_name]
+        if auto_name not in existing:
+            auto_grp = {
+                'name': auto_name,
+                'type': cat_grp.get('type', 'url-test'),
+                'proxies': list(orig_proxies),
+                'url': cat_grp.get('url', 'http://cp.cloudflare.com/generate_204'),
+                'interval': cat_grp.get('interval', 30),
+                'timeout': cat_grp.get('timeout', 3000),
+                'lazy': False,
+                'max-failed-times': cat_grp.get('max-failed-times', 2),
+                'hidden': True,
+            }
+            if 'tolerance' in cat_grp:
+                auto_grp['tolerance'] = cat_grp['tolerance']
+            if 'expected-status' in cat_grp:
+                auto_grp['expected-status'] = cat_grp['expected-status']
+            existing[auto_name] = auto_grp
+            groups.append(auto_grp)
+        defaults = [auto_name] + [d for d in ('Auto-Fallback', '🛡️ Mobile-Bypass') if d in existing]
+        cat_grp.clear()
+        cat_grp.update({
+            'name': cat_name,
+            'type': 'select',
+            'proxies': defaults + [p for p in orig_proxies if p not in defaults],
+        })
+
     size = options.get('primary_pool_size', 5)
     for name, reserve_name, key, interval, lazy in [
         ('Auto-Fallback', 'Aegis-Reserve', 'primary_nodes', 30, False),
         ('🛡️ Mobile-Bypass', 'Aegis-Mobile-Reserve', 'mobile_nodes', 30, False),
         ('🤖 Auto-AI-Stable', 'Aegis-AI-Reserve', 'ai_nodes', 60, False),
+        ('🎬 Auto-YouTube-Fast', '🎬 YouTube-Reserve', 'media_nodes', 30, False),
+        ('🎵 Auto-SoundCloud-Fast', '🎵 SoundCloud-Reserve', 'media_nodes', 60, False),
+        ('📱 Auto-TikTok-Fast', '📱 TikTok-Reserve', 'primary_nodes', 60, False),
         ('✈️ Auto-TG-Stable', '✈️ TG-Reserve', 'tg_nodes', 30, False),
+        ('💻 Auto-GitHub-Fast', '💻 GitHub-Reserve', 'dev_nodes', 30, False),
         ('💬 Auto-Discord-Stable', '💬 Discord-Reserve', 'discord_nodes', 30, False),
         ('💻 Auto-Dev-Stable', '💻 Dev-Reserve', 'dev_nodes', 30, False),
         ('🎬 Auto-Media-Fast', '🎬 Media-Reserve', 'media_nodes', 30, False),
@@ -127,9 +170,7 @@ def optimize_routing(config, options=None):
         ai_srv = existing.get('🤖 AI-Services') or existing.get('🤖 Gemini')
         if ai_srv:
             current_srv_proxies = ai_srv.get('proxies', [])
-            if '🤖 AI-Max-Trust' in current_srv_proxies:
-                ai_srv['proxies'] = ['🤖 AI-Max-Trust'] + [p for p in current_srv_proxies if p != '🤖 AI-Max-Trust']
-            else:
+            if '🤖 AI-Max-Trust' not in current_srv_proxies:
                 ai_srv['proxies'] = ['🤖 AI-Max-Trust'] + current_srv_proxies
 
     ai_srv = existing.get('🤖 AI-Services') or existing.get('🤖 Gemini')
@@ -139,20 +180,59 @@ def optimize_routing(config, options=None):
         if 'REJECT' not in proxies:
             proxies.append('REJECT')
         proxies = list(dict.fromkeys(proxies))
-        if '🤖 AI-Max-Trust' in proxies:
-            proxies = ['🤖 AI-Max-Trust'] + [p for p in proxies if p != '🤖 AI-Max-Trust']
         ai_srv['proxies'] = proxies
 
     if ai:
         services = [
             ('Aegis-Antigravity', 'https://daily-cloudcode-pa.googleapis.com/', '404',
-             ['cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com']),
+             [
+                 'cloudcode-pa.googleapis.com',
+                 'daily-cloudcode-pa.googleapis.com',
+                 'aicode.googleapis.com',
+                 'aicode.clients.google.com',
+                 'aicode.clients6.google.com',
+                 'antigravity-pa.googleapis.com',
+                 'antigravity.googleapis.com',
+                 'antigravity.static.usercontent.goog',
+                 'antigravity-unleash.goog',
+                 'cloudaicompanion.googleapis.com',
+                 'aisandbox-pa.googleapis.com',
+                 'waa-pa.clients6.google.com',
+                 'jetski-webchannel.googleapis.com',
+                 'alkalimakersuite-pa.clients6.google.com',
+                 'alkalimakersuite-pa.googleapis.com',
+                 'play.googleapis.com',
+                 'lh3.googleusercontent.com',
+                 'accounts.google.com',
+                 'oauth2.googleapis.com',
+                 'signaler-pa.clients6.google.com',
+                 'people-pa.googleapis.com',
+                 'www.googleapis.com',
+                 'apis.google.com',
+                 'iam.googleapis.com',
+             ]),
             ('Aegis-Google-AI', 'https://generativelanguage.googleapis.com', '404',
-             ['gemini.google.com', 'aistudio.google.com', 'alkalimakersuite-pa.clients6.google.com', 'alkalimakersuite-pa.googleapis.com', 'jetski-webchannel.googleapis.com', 'makersuite.google.com', 'generativelanguage.googleapis.com', 'ai.google.dev', 'console.cloud.google.com', 'cloud.google.com', 'cloudresourcemanager.googleapis.com', 'cloudconsole-pa.clients6.google.com', 'serviceusage.googleapis.com', 'developerprofiles-pa.googleapis.com', 'cloudbilling.googleapis.com', 'apikeys.googleapis.com', 'iam.googleapis.com', 'apis.google.com', 'www.googleapis.com']),
+             [
+                 'gemini.google.com',
+                 'aistudio.google.com',
+                 'makersuite.google.com',
+                 'generativelanguage.googleapis.com',
+                 'ai.google.dev',
+                 'console.cloud.google.com',
+                 'cloud.google.com',
+                 'cloudresourcemanager.googleapis.com',
+                 'cloudconsole-pa.clients6.google.com',
+                 'serviceusage.googleapis.com',
+                 'developerprofiles-pa.googleapis.com',
+                 'cloudbilling.googleapis.com',
+                 'apikeys.googleapis.com',
+                 'proactivebackend-pa.googleapis.com',
+             ]),
             ('Aegis-Claude', 'https://api.anthropic.com/', '404', ['api.anthropic.com']),
             ('Aegis-OpenAI', 'https://api.openai.com/v1/models', '401', ['api.openai.com']),
         ]
         service_rules = []
+        domain_owner = {}
         for name, url, expected, domains in services:
             is_ai_service = name in ('Aegis-Antigravity', 'Aegis-Google-AI', 'Aegis-Claude', 'Aegis-OpenAI')
             if is_ai_service:
@@ -170,15 +250,26 @@ def optimize_routing(config, options=None):
                 proxies = ['REJECT']
             group = {'name': name, 'type': 'fallback', 'proxies': proxies,
                      'url': url, 'expected-status': expected, 'interval': interval,
-                     'timeout': timeout, 'lazy': lazy, 'max-failed-times': 2, 'hidden': True}
+                     'timeout': timeout, 'lazy': lazy, 'max-failed-times': 3, 'hidden': True}
             if name in existing:
                 existing[name].update(group)
             else:
                 groups.append(group)
             for domain in domains:
+                domain_owner[domain] = name
                 service_rules.append('DOMAIN,' + domain + ',' + name)
                 service_rules.append('DOMAIN-SUFFIX,' + domain + ',' + name)
         rules = config.get('rules', [])
+        service_group_names = {'Aegis-Antigravity', 'Aegis-Google-AI', 'Aegis-Claude', 'Aegis-OpenAI'}
+        cleaned_rules = []
+        for rule in rules:
+            parts = [p.strip() for p in rule.split(',')]
+            if (len(parts) >= 3 and parts[0] in ('DOMAIN', 'DOMAIN-SUFFIX')
+                    and parts[1] in domain_owner and parts[2] in service_group_names
+                    and parts[2] != domain_owner[parts[1]]):
+                continue
+            cleaned_rules.append(rule)
+        rules[:] = cleaned_rules
         # Keep local/loopback rules ahead of the new service rules for Unlocker.
         index = next((i for i, rule in enumerate(rules)
                       if '🤖 AI-Services' in rule or '🤖 Gemini' in rule or rule.startswith('MATCH,')), len(rules))
@@ -188,19 +279,37 @@ def optimize_routing(config, options=None):
         'openai', 'chatgpt', 'anthropic', 'claude', 'gemini', 'deepmind',
         'deepseek', 'perplexity', 'mistral', 'cloudcode-pa', 'generativelanguage',
         'aistudio', 'makersuite', 'alkalimakersuite', 'jetski-webchannel',
-        'openrouter', 'groq', 'x.ai', 'grok'
+        'openrouter', 'groq', 'x.ai', 'grok', 'aicode', 'antigravity',
+        'cloudaicompanion', 'aisandbox-pa', 'proactivebackend'
     )
     if 'rules' in config:
         sanitized_rules = []
+        relocate_google_catchall = False
         for r in config['rules']:
             parts = [p.strip() for p in r.split(',')]
+            if (len(parts) >= 3 and parts[0].upper() in ('GEOSITE', 'GEOIP')
+                    and parts[1].lower() == 'google'
+                    and parts[2] in ('🤖 AI-Services', '🤖 Gemini')):
+                relocate_google_catchall = True
+                continue
             if len(parts) >= 3 and parts[2] == 'DIRECT':
                 pattern = parts[1].lower()
                 if any(k in pattern for k in ai_keywords):
                     parts[2] = 'REJECT'
                     r = ','.join(parts)
             sanitized_rules.append(r)
+        if relocate_google_catchall:
+            match_idx = next((i for i, r in enumerate(sanitized_rules) if r.startswith('MATCH,')), len(sanitized_rules))
+            for fallback_rule in ('GEOSITE,google,PROXY', 'GEOIP,google,PROXY,no-resolve'):
+                if fallback_rule not in sanitized_rules:
+                    sanitized_rules.insert(match_idx, fallback_rule)
+                    match_idx += 1
         config['rules'] = sanitized_rules
+
+    profile = config.setdefault('profile', {})
+    if isinstance(profile, dict):
+        profile.setdefault('store-selected', True)
+        profile.setdefault('store-fake-ip', True)
 
     dns = config.get('dns')
     if isinstance(dns, dict):
@@ -217,12 +326,21 @@ def optimize_routing(config, options=None):
             '+.perplexity.ai', '+.mistral.ai', '+.deepseek.com',
             '+.openrouter.ai', '+.x.ai', '+.grok.com',
             '+.cloudcode-pa.googleapis.com', '+.daily-cloudcode-pa.googleapis.com',
+            '+.aicode.googleapis.com', '+.aicode.clients.google.com', '+.aicode.clients6.google.com',
+            '+.antigravity-unleash.goog', '+.antigravity-pa.googleapis.com',
+            '+.antigravity.googleapis.com', '+.antigravity.static.usercontent.goog',
+            '+.cloudaicompanion.googleapis.com', '+.aisandbox-pa.googleapis.com',
+            '+.waa-pa.clients6.google.com',
             '+.proactivebackend-pa.googleapis.com', '+.alkalimakersuite-pa.clients6.google.com',
             '+.alkalimakersuite-pa.googleapis.com', '+.jetski-webchannel.googleapis.com',
             '+.makersuite.google.com', '+.console.cloud.google.com',
             '+.cloudresourcemanager.googleapis.com', '+.cloudconsole-pa.clients6.google.com',
             '+.serviceusage.googleapis.com', '+.developerprofiles-pa.googleapis.com',
             '+.cloudbilling.googleapis.com', '+.apikeys.googleapis.com',
+            '+.play.googleapis.com', '+.lh3.googleusercontent.com',
+            '+.oauth2.googleapis.com', '+.accounts.google.com',
+            '+.signaler-pa.clients6.google.com', '+.people-pa.googleapis.com',
+            '+.www.googleapis.com', '+.apis.google.com', '+.iam.googleapis.com',
             'geosite:openai', 'geosite:anthropic', 'geosite:google-gemini'
         ]
         for d in ai_dns_domains:

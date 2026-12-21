@@ -287,4 +287,100 @@ class RoutingPolicyTests(unittest.TestCase):
                                 text=True, encoding='utf-8', capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout), optimized)
 
+    def test_preserves_ai_selection_upgrades_legacy_groups_and_decouples_youtube(self):
+        cfg = {
+            'proxy-groups': [
+                {'name': 'PROXY', 'type': 'select', 'proxies': ['Auto-Fallback', '🤖 AI-Services', '🎬 YouTube']},
+                {'name': 'Auto-Fallback', 'type': 'fallback', 'proxies': ['[A] 🇺🇸 USA', '[B] 🇫🇮 Finland'],
+                 'url': 'http://cp.cloudflare.com/generate_204'},
+                {'name': '🛡️ Mobile-Bypass', 'type': 'url-test', 'proxies': ['[B] 🇫🇮 Finland'],
+                 'url': 'http://cp.cloudflare.com/generate_204'},
+                {'name': '🤖 Auto-AI-Stable', 'type': 'fallback', 'proxies': ['[A] 🇺🇸 USA', '[C] 🇩🇪 Germany'],
+                 'url': 'https://generativelanguage.googleapis.com'},
+                {'name': '🤖 AI-Services', 'type': 'select',
+                 'proxies': ['[C] 🇩🇪 Germany', '🤖 AI-Max-Trust', 'REJECT']},
+                {'name': '🎬 YouTube', 'type': 'url-test', 'proxies': ['[B] 🇫🇮 Finland', '[C] 🇩🇪 Germany'],
+                 'url': 'https://www.youtube.com/generate_204', 'interval': 30, 'timeout': 3000, 'tolerance': 50},
+                {'name': '✈️ Telegram', 'type': 'fallback', 'proxies': ['[B] 🇫🇮 Finland', '[C] 🇩🇪 Germany'],
+                 'url': 'http://cp.cloudflare.com/generate_204', 'interval': 30, 'timeout': 3000},
+            ],
+            'dns': {'nameserver-policy': {'+.ru': '77.88.8.8'}},
+            'rules': [
+                'GEOSITE,google,🤖 AI-Services',
+                'GEOIP,google,🤖 AI-Services',
+                'GEOSITE,youtube,🎬 YouTube',
+                'MATCH,PROXY',
+            ],
+        }
+        optimized = optimize_routing(copy.deepcopy(cfg))
+        groups = {g['name']: g for g in optimized['proxy-groups']}
+
+        # 1. Profile persistence is enabled
+        self.assertEqual(optimized.get('profile'), {'store-selected': True, 'store-fake-ip': True})
+
+        # 2. User ordering in 🤖 AI-Services is preserved (🤖 AI-Max-Trust is NOT forced to index 0)
+        self.assertEqual(groups['🤖 AI-Services']['proxies'][0], '[C] 🇩🇪 Germany')
+        self.assertIn('🤖 AI-Max-Trust', groups['🤖 AI-Services']['proxies'])
+
+        # 3. Legacy url-test / fallback UI categories are wrapped in select + hidden auto-group
+        self.assertEqual(groups['🎬 YouTube']['type'], 'select')
+        self.assertEqual(groups['🎬 YouTube']['proxies'][0], '🎬 Auto-YouTube-Fast')
+        self.assertTrue(groups['🎬 Auto-YouTube-Fast']['hidden'])
+        self.assertEqual(groups['✈️ Telegram']['type'], 'select')
+        self.assertEqual(groups['✈️ Telegram']['proxies'][0], '✈️ Auto-TG-Stable')
+        self.assertTrue(groups['✈️ Auto-TG-Stable']['hidden'])
+
+        # 4. Legacy GEOSITE/GEOIP google rules are relocated out of 🤖 AI-Services and after YouTube
+        rules = optimized['rules']
+        self.assertNotIn('GEOSITE,google,🤖 AI-Services', rules)
+        self.assertNotIn('GEOIP,google,🤖 AI-Services', rules)
+        self.assertLess(rules.index('GEOSITE,youtube,🎬 YouTube'), rules.index('GEOSITE,google,PROXY'))
+        self.assertLess(rules.index('GEOIP,google,PROXY,no-resolve'), rules.index('MATCH,PROXY'))
+
+        # 5. Antigravity companion hosts & stale Aegis-Google-AI cleanup + DNS policy coverage
+        self.assertIn('DOMAIN,aicode.googleapis.com,Aegis-Antigravity', rules)
+        self.assertIn('DOMAIN,antigravity-unleash.goog,Aegis-Antigravity', rules)
+        self.assertIn('DOMAIN,play.googleapis.com,Aegis-Antigravity', rules)
+        self.assertIn('DOMAIN,accounts.google.com,Aegis-Antigravity', rules)
+        self.assertIn('DOMAIN,www.googleapis.com,Aegis-Antigravity', rules)
+        self.assertEqual(
+            optimized['dns']['nameserver-policy'].get('+.aicode.googleapis.com'),
+            'https://dns.google/dns-query#🤖 AI-Max-Trust',
+        )
+
+        # 6. Idempotent & 100% parity with scripts/verge_routing.js
+        reapplied = optimize_routing(copy.deepcopy(optimized))
+        self.assertEqual(reapplied, optimized)
+        script = Path(__file__).resolve().parents[1] / 'scripts/verge_routing.js'
+        js = "const fs=require('fs'),vm=require('vm');let c={};vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);console.log(JSON.stringify(c.main(JSON.parse(fs.readFileSync(0,'utf8')))));"
+        result = subprocess.run(['node', '-e', js, str(script)], input=json.dumps(cfg),
+                                text=True, encoding='utf-8', capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), optimized)
+
+    def test_stale_google_ai_domain_migrates_cleanly_to_antigravity(self):
+        cfg = {
+            'proxy-groups': [
+                {'name': '🤖 Auto-AI-Stable', 'type': 'fallback',
+                 'proxies': ['[A] 🇺🇸 USA 1', '[B] 🇺🇸 USA 2'],
+                 'url': 'https://generativelanguage.googleapis.com'},
+                {'name': '🤖 AI-Services', 'type': 'select',
+                 'proxies': ['🤖 AI-Max-Trust', 'REJECT']},
+            ],
+            'rules': [
+                'DOMAIN,www.googleapis.com,Aegis-Google-AI',
+                'DOMAIN-SUFFIX,www.googleapis.com,Aegis-Google-AI',
+                'MATCH,PROXY',
+            ],
+        }
+        optimized = optimize_routing(copy.deepcopy(cfg))
+        self.assertNotIn('DOMAIN,www.googleapis.com,Aegis-Google-AI', optimized['rules'])
+        self.assertNotIn('DOMAIN-SUFFIX,www.googleapis.com,Aegis-Google-AI', optimized['rules'])
+        self.assertIn('DOMAIN,www.googleapis.com,Aegis-Antigravity', optimized['rules'])
+        script = Path(__file__).resolve().parents[1] / 'scripts/verge_routing.js'
+        js = "const fs=require('fs'),vm=require('vm');let c={};vm.createContext(c);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),c);console.log(JSON.stringify(c.main(JSON.parse(fs.readFileSync(0,'utf8')))));"
+        result = subprocess.run(['node', '-e', js, str(script)], input=json.dumps(cfg),
+                                text=True, encoding='utf-8', capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), optimized)
+
+
 

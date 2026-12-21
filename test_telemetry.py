@@ -188,14 +188,26 @@ class TestAegisTelemetry(unittest.TestCase):
             self.assertIn(cat, group_names, f"Category group '{cat}' must exist")
 
         expected_auto_groups = [
-            "🤖 Auto-AI-Stable", "🎬 YouTube", "🎵 SoundCloud", "📱 TikTok",
-            "✈️ Telegram", "💻 GitHub"
+            "🤖 Auto-AI-Stable", "🎬 Auto-YouTube-Fast", "🎵 Auto-SoundCloud-Fast",
+            "📱 Auto-TikTok-Fast", "✈️ Auto-TG-Stable", "💻 Auto-GitHub-Fast"
         ]
         for auto_g in expected_auto_groups:
             self.assertIn(auto_g, group_names, f"Auto group '{auto_g}' must exist")
             grp = next(g for g in cfg["proxy-groups"] if g["name"] == auto_g)
             self.assertIn(grp["type"], ("fallback", "url-test"))
+            self.assertTrue(grp.get("hidden", False), f"{auto_g} must be hidden from UI clutter")
             self.assertFalse(grp.get("lazy", False), f"{auto_g} must be active (lazy=False)")
+
+        for ui_cat, auto_g in [
+            ("🎬 YouTube", "🎬 Auto-YouTube-Fast"),
+            ("🎵 SoundCloud", "🎵 Auto-SoundCloud-Fast"),
+            ("📱 TikTok", "📱 Auto-TikTok-Fast"),
+            ("✈️ Telegram", "✈️ Auto-TG-Stable"),
+            ("💻 GitHub", "💻 Auto-GitHub-Fast"),
+        ]:
+            ui_grp = next(g for g in cfg["proxy-groups"] if g["name"] == ui_cat)
+            self.assertEqual(ui_grp["type"], "select", f"{ui_cat} must be selectable so user node choices persist")
+            self.assertEqual(ui_grp["proxies"][0], auto_g)
 
         # Verify Banks category defaults to DIRECT first
         banks_grp = next(g for g in cfg["proxy-groups"] if g["name"] == "🏦 Banks")
@@ -221,8 +233,11 @@ class TestAegisTelemetry(unittest.TestCase):
             {"name": "Node2", "type": "vless", "server": "n2.com", "port": 443, "uuid": "u2"},
         ]
         cfg_two = build_mihomo_config(two_nodes)
-        github_two = next(g for g in cfg_two["proxy-groups"] if g["name"] == "💻 GitHub")
-        self.assertEqual(len(github_two["proxies"]), 2)
+        github_auto_two = next(g for g in cfg_two["proxy-groups"] if g["name"] == "💻 Auto-GitHub-Fast")
+        self.assertEqual(len(github_auto_two["proxies"]), 2)
+        github_ui_two = next(g for g in cfg_two["proxy-groups"] if g["name"] == "💻 GitHub")
+        self.assertEqual(github_ui_two["type"], "select")
+        self.assertEqual(github_ui_two["proxies"][0], "💻 Auto-GitHub-Fast")
 
         ru_only = [{"name": "🇷🇺 Moscow Relay", "type": "vless", "server": "ru.node.com", "port": 443, "uuid": "u4"}]
         cfg_ru = build_mihomo_config(ru_only)

@@ -7,6 +7,7 @@ clean Mihomo config with smart routing for AI, Media, Discord, Games, and Russia
 
 import os
 import sys
+import copy
 import json
 import base64
 import http.cookiejar
@@ -624,18 +625,15 @@ def fetch_all_subscriptions(subs, timeout=15):
 
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
     try:
-        future_to_sub = {executor.submit(fetch_subscription, sub, timeout=worker_timeout): sub for sub in subs}
-        done, not_done = concurrent.futures.wait(future_to_sub.keys(), timeout=timeout)
+        sub_futures = [(sub, executor.submit(fetch_subscription, sub, timeout=worker_timeout)) for sub in subs]
+        done, not_done = concurrent.futures.wait([future for _, future in sub_futures], timeout=timeout)
 
-        for future in not_done:
-            sub = future_to_sub[future]
+        for sub, future in sub_futures:
             sub_name = sub.get("name", "Unknown")
-            print(f"  [!] Warning: Provider '{sub_name}' exceeded total timeout of {timeout}s. Skipping.")
-            future.cancel()
-
-        for future in done:
-            sub = future_to_sub[future]
-            sub_name = sub.get("name", "Unknown")
+            if future in not_done:
+                print(f"  [!] Warning: Provider '{sub_name}' exceeded total timeout of {timeout}s. Skipping.")
+                future.cancel()
+                continue
             try:
                 proxies = future.result()
                 if proxies:
@@ -984,6 +982,25 @@ DEFAULT_CATEGORIES = [
         "rules": [
             "DOMAIN,cloudcode-pa.googleapis.com",
             "DOMAIN,daily-cloudcode-pa.googleapis.com",
+            "DOMAIN,aicode.googleapis.com",
+            "DOMAIN-SUFFIX,aicode.clients.google.com",
+            "DOMAIN-SUFFIX,aicode.clients6.google.com",
+            "DOMAIN-SUFFIX,antigravity-unleash.goog",
+            "DOMAIN-SUFFIX,antigravity-pa.googleapis.com",
+            "DOMAIN-SUFFIX,antigravity.googleapis.com",
+            "DOMAIN-SUFFIX,antigravity.static.usercontent.goog",
+            "DOMAIN-SUFFIX,cloudaicompanion.googleapis.com",
+            "DOMAIN-SUFFIX,aisandbox-pa.googleapis.com",
+            "DOMAIN-SUFFIX,waa-pa.clients6.google.com",
+            "DOMAIN,play.googleapis.com",
+            "DOMAIN,lh3.googleusercontent.com",
+            "DOMAIN,accounts.google.com",
+            "DOMAIN,oauth2.googleapis.com",
+            "DOMAIN,signaler-pa.clients6.google.com",
+            "DOMAIN,people-pa.googleapis.com",
+            "DOMAIN,www.googleapis.com",
+            "DOMAIN,apis.google.com",
+            "DOMAIN,iam.googleapis.com",
             "DOMAIN-SUFFIX,gemini.google.com",
             "DOMAIN-SUFFIX,generativelanguage.googleapis.com",
             "DOMAIN-SUFFIX,aistudio.google.com",
@@ -1015,20 +1032,23 @@ DEFAULT_CATEGORIES = [
             "DOMAIN-SUFFIX,cloudbilling.googleapis.com",
             "DOMAIN-SUFFIX,apikeys.googleapis.com",
             "GEOSITE,google-gemini",
-            "GEOSITE,google",
-            "GEOIP,google",
             "GEOSITE,openai",
             "GEOSITE,anthropic",
         ]
     },
     {
         "name": "🎬 YouTube",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "🎬 Auto-YouTube-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "🎬 YouTube-Reserve",
         "priority": "media",
+        "primary_size": 5,
         "health_check_url": "https://www.youtube.com/generate_204",
         "interval": 30,
         "timeout": 3000,
         "tolerance": 50,
+        "default_options": ["🎬 Auto-YouTube-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
             "GEOSITE,youtube",
             "DOMAIN-SUFFIX,googlevideo.com",
@@ -1036,16 +1056,27 @@ DEFAULT_CATEGORIES = [
             "DOMAIN-SUFFIX,ytimg.com",
             "DOMAIN-SUFFIX,youtu.be",
             "DOMAIN-SUFFIX,yt.be",
+            "DOMAIN-SUFFIX,ggpht.com",
+            "DOMAIN-SUFFIX,youtube-nocookie.com",
+            "DOMAIN-SUFFIX,yt3.googleusercontent.com",
+            "DOMAIN,youtubei.googleapis.com",
+            "DOMAIN,youtube.googleapis.com",
+            "DOMAIN,youtubeembeddedplayer.googleapis.com",
         ]
     },
     {
         "name": "🎵 SoundCloud",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "🎵 Auto-SoundCloud-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "🎵 SoundCloud-Reserve",
         "priority": "media",
+        "primary_size": 5,
         "health_check_url": "https://soundcloud.com",
         "interval": 60,
         "timeout": 4000,
         "tolerance": 50,
+        "default_options": ["🎵 Auto-SoundCloud-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
             "DOMAIN-SUFFIX,soundcloud.com",
             "DOMAIN-SUFFIX,sndcdn.com",
@@ -1053,12 +1084,17 @@ DEFAULT_CATEGORIES = [
     },
     {
         "name": "📱 TikTok",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "📱 Auto-TikTok-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "📱 TikTok-Reserve",
         "priority": "fallback",
+        "primary_size": 5,
         "health_check_url": "https://www.tiktok.com",
         "interval": 60,
         "timeout": 4000,
         "tolerance": 50,
+        "default_options": ["📱 Auto-TikTok-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
             "GEOSITE,tiktok",
             "DOMAIN-SUFFIX,tiktok.com",
@@ -1072,11 +1108,16 @@ DEFAULT_CATEGORIES = [
     },
     {
         "name": "✈️ Telegram",
-        "type": "fallback",
+        "type": "select",
+        "auto_group": "✈️ Auto-TG-Stable",
+        "auto_type": "fallback",
+        "reserve_group": "✈️ TG-Reserve",
         "priority": "telegram",
+        "primary_size": 5,
         "health_check_url": "http://cp.cloudflare.com/generate_204",
         "interval": 30,
         "timeout": 3000,
+        "default_options": ["✈️ Auto-TG-Stable", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
             "GEOSITE,telegram",
             "DOMAIN-SUFFIX,t.me",
@@ -1097,12 +1138,17 @@ DEFAULT_CATEGORIES = [
     },
     {
         "name": "💻 GitHub",
-        "type": "url-test",
+        "type": "select",
+        "auto_group": "💻 Auto-GitHub-Fast",
+        "auto_type": "url-test",
+        "reserve_group": "💻 GitHub-Reserve",
         "priority": "dev",
+        "primary_size": 5,
         "health_check_url": "https://github.com",
         "interval": 30,
         "timeout": 3000,
         "tolerance": 50,
+        "default_options": ["💻 Auto-GitHub-Fast", "Auto-Fallback", "🛡️ Mobile-Bypass"],
         "rules": [
             "GEOSITE,github",
             "DOMAIN-SUFFIX,github.com",
@@ -1359,18 +1405,23 @@ def build_mihomo_config(unique_proxies, user_options=None):
                 primary_size = cat.get("primary_size", 5)
                 main_pool = cat_proxies[:primary_size]
                 reserve_pool = cat_proxies[primary_size:]
+                auto_type = cat.get("auto_type", "fallback")
+                auto_interval = cat.get("interval", 30)
+                auto_timeout = cat.get("timeout", 3000)
 
                 auto_grp = {
                     "name": cat_auto,
-                    "type": "fallback",
+                    "type": auto_type,
                     "url": cat.get("health_check_url", "http://cp.cloudflare.com/generate_204"),
-                    "interval": 30,
-                    "timeout": 3000,
+                    "interval": auto_interval,
+                    "timeout": auto_timeout,
                     "lazy": False,
                     "max-failed-times": 2,
                     "hidden": True,
                     "proxies": main_pool + ([cat_reserve] if reserve_pool else [])
                 }
+                if auto_type == "url-test":
+                    auto_grp["tolerance"] = cat.get("tolerance", 50)
                 if "expected_status" in cat:
                     auto_grp["expected-status"] = str(cat["expected_status"])
                 proxy_groups.append(auto_grp)
@@ -1381,7 +1432,7 @@ def build_mihomo_config(unique_proxies, user_options=None):
                         "type": "fallback",
                         "url": cat.get("health_check_url", "http://cp.cloudflare.com/generate_204"),
                         "interval": 180,
-                        "timeout": 3000,
+                        "timeout": auto_timeout,
                         "lazy": True,
                         "max-failed-times": 3,
                         "hidden": True,
@@ -1391,7 +1442,7 @@ def build_mihomo_config(unique_proxies, user_options=None):
                         res_grp["expected-status"] = str(cat["expected_status"])
                     proxy_groups.append(res_grp)
 
-            default_opts = cat.get("default_options", ([cat_auto] if cat_auto else []) + ["DIRECT", "Auto-Fallback", "🛡️ Mobile-Bypass"])
+            default_opts = cat.get("default_options", ([cat_auto] if cat_auto else []) + ["Auto-Fallback", "🛡️ Mobile-Bypass", "DIRECT"])
             if cat_name in ("🤖 AI-Services", "🤖 Gemini"):
                 default_opts = [("REJECT" if opt == "DIRECT" else opt) for opt in default_opts]
                 default_opts = [opt for opt in default_opts if opt != "DIRECT"]
@@ -1473,10 +1524,30 @@ def build_mihomo_config(unique_proxies, user_options=None):
         "DOMAIN-SUFFIX,tbank.ru,DIRECT",
         "DOMAIN-SUFFIX,gosuslugi.ru,DIRECT",
         "GEOIP,RU,DIRECT",
-        
+
+        # General non-AI, non-YouTube Google services (strictly after YouTube & RU direct rules)
+        "GEOSITE,google,PROXY",
+        "GEOIP,google,PROXY,no-resolve",
+
         # Match All Other
         "MATCH,PROXY"
     ]
+
+    profile_opts = opts.get("profile") if isinstance(opts.get("profile"), dict) else {}
+    tun_opts = opts.get("tun") if isinstance(opts.get("tun"), dict) else {}
+    tun_config = {
+        "enable": opts.get("tun_enable", tun_opts.get("enable", True)),
+        "stack": tun_opts.get("stack", "mixed"),
+        "dns-hijack": tun_opts.get("dns-hijack", ["any:53", "tcp://any:53"]),
+        "auto-route": tun_opts.get("auto-route", True),
+        "auto-detect-interface": tun_opts.get("auto-detect-interface", True),
+        "strict-route": tun_opts.get("strict-route", True),
+        "endpoint-independent-nat": tun_opts.get("endpoint-independent-nat", True),
+        "find-process-mode": opts.get("find_process_mode", tun_opts.get("find-process-mode", "strict")),
+        "mtu": tun_opts.get("mtu", 1420),
+    }
+    if "route-exclude-address" in tun_opts:
+        tun_config["route-exclude-address"] = list(tun_opts["route-exclude-address"])
 
     final_config = {
         "mixed-port": opts.get("mixed_port", opts.get("mixed-port", 7890)),
@@ -1485,21 +1556,17 @@ def build_mihomo_config(unique_proxies, user_options=None):
         "allow-lan": opts.get("allow_lan", opts.get("allow-lan", True)),
         "mode": opts.get("mode", "rule"),
         "log-level": opts.get("log_level", opts.get("log-level", "info")),
-        "ipv6": False,
-        "tcp-concurrent": True,
-        "keep-alive-interval": 15,
-        "external-controller": "127.0.0.1:9090",
-        "tun": {
-            "enable": True,
-            "stack": "mixed",
-            "dns-hijack": ["any:53", "tcp://any:53"],
-            "auto-route": True,
-            "auto-detect-interface": True,
-            "strict-route": True,
-            "endpoint-independent-nat": True,
-            "find-process-mode": opts.get("find_process_mode", "strict"),
-            "mtu": 1420
+        "ipv6": opts.get("ipv6", False),
+        "tcp-concurrent": opts.get("tcp_concurrent", opts.get("tcp-concurrent", True)),
+        "keep-alive-interval": opts.get("keep_alive_interval", opts.get("keep-alive-interval", 15)),
+        "unified-delay": opts.get("unified_delay", opts.get("unified-delay", True)),
+        "external-controller": opts.get("external_controller", opts.get("external-controller", "127.0.0.1:9090")),
+        "profile": {
+            "store-selected": True,
+            "store-fake-ip": True,
+            **profile_opts,
         },
+        "tun": tun_config,
         "hosts": {
             "dns.google": "8.8.8.8"
         },
@@ -1546,6 +1613,16 @@ def build_mihomo_config(unique_proxies, user_options=None):
                 "+.grok.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "+.cloudcode-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "+.daily-cloudcode-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.aicode.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.aicode.clients.google.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.aicode.clients6.google.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.antigravity-unleash.goog": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.antigravity-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.antigravity.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.antigravity.static.usercontent.goog": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.cloudaicompanion.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.aisandbox-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.waa-pa.clients6.google.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "+.proactivebackend-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "+.alkalimakersuite-pa.clients6.google.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "+.alkalimakersuite-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
@@ -1558,6 +1635,15 @@ def build_mihomo_config(unique_proxies, user_options=None):
                 "+.developerprofiles-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "+.cloudbilling.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "+.apikeys.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.play.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.lh3.googleusercontent.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.oauth2.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.accounts.google.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.signaler-pa.clients6.google.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.people-pa.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.www.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.apis.google.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                "+.iam.googleapis.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "geosite:openai": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "geosite:anthropic": "https://dns.google/dns-query#🤖 AI-Max-Trust",
                 "geosite:google-gemini": "https://dns.google/dns-query#🤖 AI-Max-Trust"
@@ -1579,7 +1665,145 @@ def build_mihomo_config(unique_proxies, user_options=None):
         "rules": [r for r in opts.get("private_rules", []) if isinstance(r, str)] + base_rules + category_rules + direct_ru_rules
     }
     from routing_policy import optimize_routing
+    if "secret" in opts:
+        final_config["secret"] = opts["secret"]
     return optimize_routing(final_config, opts.get('routing', {}))
+
+
+def _has_option(user_options, *keys):
+    return isinstance(user_options, dict) and any(k in user_options for k in keys)
+
+
+def preserve_user_settings(new_config, existing_config, user_options=None):
+    """
+    Preserves user-customized Mihomo settings and select-group ordering from an
+    existing output YAML config when regenerating configuration on sync/update.
+    """
+    merged = copy.deepcopy(new_config)
+    if not isinstance(existing_config, dict):
+        return merged
+
+    opts = user_options if isinstance(user_options, dict) else {}
+
+    top_key_aliases = [
+        ("mixed-port", ("mixed-port", "mixed_port")),
+        ("socks-port", ("socks-port", "socks_port")),
+        ("redir-port", ("redir-port", "redir_port")),
+        ("port", ("port",)),
+        ("tproxy-port", ("tproxy-port", "tproxy_port")),
+        ("allow-lan", ("allow-lan", "allow_lan")),
+        ("mode", ("mode",)),
+        ("log-level", ("log-level", "log_level")),
+        ("ipv6", ("ipv6",)),
+        ("external-controller", ("external-controller", "external_controller")),
+        ("external-controller-cors", ("external-controller-cors", "external_controller_cors")),
+        ("external-controller-pipe", ("external-controller-pipe", "external_controller_pipe")),
+        ("secret", ("secret",)),
+        ("unified-delay", ("unified-delay", "unified_delay")),
+        ("keep-alive-interval", ("keep-alive-interval", "keep_alive_interval")),
+        ("tcp-concurrent", ("tcp-concurrent", "tcp_concurrent")),
+        ("find-process-mode", ("find-process-mode", "find_process_mode")),
+        ("global-ua", ("global-ua", "global_ua")),
+        ("sniffing", ("sniffing",)),
+    ]
+    for cfg_key, opt_keys in top_key_aliases:
+        if cfg_key in existing_config and not _has_option(opts, *opt_keys):
+            merged[cfg_key] = copy.deepcopy(existing_config[cfg_key])
+
+    # Profile persistence block
+    existing_profile = existing_config.get("profile")
+    opt_profile = opts.get("profile") if isinstance(opts.get("profile"), dict) else {}
+    if isinstance(existing_profile, dict):
+        merged_profile = merged.setdefault("profile", {})
+        if isinstance(merged_profile, dict):
+            for k, v in existing_profile.items():
+                if k not in opt_profile:
+                    merged_profile[k] = copy.deepcopy(v)
+            merged_profile.setdefault("store-selected", True)
+            merged_profile.setdefault("store-fake-ip", True)
+
+    # TUN block
+    existing_tun = existing_config.get("tun")
+    opt_tun = opts.get("tun") if isinstance(opts.get("tun"), dict) else {}
+    if isinstance(existing_tun, dict) and isinstance(merged.get("tun"), dict):
+        for k, v in existing_tun.items():
+            if k == "route-exclude-address":
+                if isinstance(v, list):
+                    base_excl = merged["tun"].get("route-exclude-address", [])
+                    merged["tun"]["route-exclude-address"] = list(dict.fromkeys(list(v) + list(base_excl)))
+                continue
+            if k == "find-process-mode" and _has_option(opts, "find_process_mode", "find-process-mode"):
+                continue
+            if k == "enable" and _has_option(opts, "tun_enable"):
+                continue
+            if k not in opt_tun:
+                merged["tun"][k] = copy.deepcopy(v)
+
+    # Hosts block
+    existing_hosts = existing_config.get("hosts")
+    opt_hosts = opts.get("hosts") if isinstance(opts.get("hosts"), dict) else {}
+    if isinstance(existing_hosts, dict) and isinstance(merged.get("hosts"), dict):
+        for k, v in existing_hosts.items():
+            if k not in opt_hosts:
+                merged["hosts"][k] = copy.deepcopy(v)
+
+    # DNS block
+    existing_dns = existing_config.get("dns")
+    opt_dns = opts.get("dns") if isinstance(opts.get("dns"), dict) else {}
+    if isinstance(existing_dns, dict) and isinstance(merged.get("dns"), dict):
+        for k, v in existing_dns.items():
+            if k == "fake-ip-filter":
+                if isinstance(v, list):
+                    new_filter = merged["dns"].get("fake-ip-filter", [])
+                    merged["dns"]["fake-ip-filter"] = list(dict.fromkeys(list(v) + list(new_filter)))
+            elif k == "nameserver-policy":
+                if isinstance(v, dict):
+                    new_policy = merged["dns"].get("nameserver-policy", {})
+                    opt_policy = opt_dns.get("nameserver-policy") if isinstance(opt_dns.get("nameserver-policy"), dict) else {}
+                    combined_policy = {}
+                    # Keep user custom/RU DNS policy overrides, while refreshing authoritative AI DoH policies.
+                    for pk, pv in v.items():
+                        if any(yt in str(pk).lower() for yt in ("youtube", "googlevideo", "ytimg", "youtu.be", "yt.be")):
+                            if "#🤖 AI-Max-Trust" in str(pv):
+                                continue
+                        combined_policy[pk] = copy.deepcopy(pv)
+                    for pk, pv in new_policy.items():
+                        if "#🤖 AI-Max-Trust" in str(pv) or pk not in combined_policy:
+                            combined_policy[pk] = copy.deepcopy(pv)
+                    for pk, pv in opt_policy.items():
+                        combined_policy[pk] = copy.deepcopy(pv)
+                    merged["dns"]["nameserver-policy"] = combined_policy
+            elif k not in opt_dns:
+                merged["dns"][k] = copy.deepcopy(v)
+
+    # Preserve select-group user ordering/head choice across updates
+    existing_groups = {
+        g["name"]: g for g in existing_config.get("proxy-groups", [])
+        if isinstance(g, dict) and g.get("name")
+    }
+    routing_opts = opts.get("routing") if isinstance(opts.get("routing"), dict) else {}
+    explicit_max_trust = bool(routing_opts.get("ai_max_trust_nodes"))
+    for grp in merged.get("proxy-groups", []):
+        if not isinstance(grp, dict) or grp.get("type") != "select":
+            continue
+        gname = grp.get("name")
+        if gname == "🤖 AI-Max-Trust" and explicit_max_trust:
+            continue
+        prev = existing_groups.get(gname)
+        if not prev or prev.get("type") != "select":
+            continue
+        new_proxies = grp.get("proxies", [])
+        valid = set(new_proxies)
+        kept = [p for p in prev.get("proxies", []) if p in valid]
+        added = [p for p in new_proxies if p not in kept]
+        ordered = list(dict.fromkeys(kept + added))
+        if gname in ("🤖 AI-Services", "🤖 Gemini"):
+            ordered = [p for p in ordered if p != "DIRECT"]
+            if "REJECT" not in ordered:
+                ordered.append("REJECT")
+        grp["proxies"] = ordered
+
+    return merged
 
 def main():
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1710,9 +1934,18 @@ def main():
         out_dir = os.path.dirname(expanded)
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
+        cfg_to_write = final_config
+        if os.path.exists(expanded):
+            try:
+                with open(expanded, "r", encoding="utf-8") as existing_f:
+                    existing_cfg = yaml.safe_load(existing_f)
+                if isinstance(existing_cfg, dict):
+                    cfg_to_write = preserve_user_settings(final_config, existing_cfg, user_options=opts)
+            except Exception as e:
+                print(f"[!] Warning: Could not parse existing config '{expanded}' ({_sanitize_error(e)}). Writing fresh config.")
         print(f"[INFO] Writing config to: {expanded}")
         with open(expanded, "w", encoding="utf-8") as f:
-            yaml.dump(final_config, f, Dumper=NoAliasDumper, allow_unicode=True, sort_keys=False, default_flow_style=False, indent=2)
+            yaml.dump(cfg_to_write, f, Dumper=NoAliasDumper, allow_unicode=True, sort_keys=False, default_flow_style=False, indent=2)
             
     print("\n" + "="*50)
     print(f"SUCCESS: Aegis synced {len(subs)} subscriptions! Total proxies: {len(unique_proxies)}")

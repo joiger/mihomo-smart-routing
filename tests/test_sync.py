@@ -560,13 +560,25 @@ class TestAegisCore(unittest.TestCase):
         self.assertIn("🤖 Auto-AI-Stable", hidden_groups)
         self.assertIn("🤖 AI-Max-Trust", hidden_groups)
 
-        # 3. Individual ping endpoints
+        # 3. Individual ping endpoints live on the hidden auto-groups, while UI cards are select wrappers
         grp_by_name = {g["name"]: g for g in groups}
-        self.assertEqual(grp_by_name["🎬 YouTube"]["url"], "https://www.youtube.com/generate_204")
-        self.assertEqual(grp_by_name["🎵 SoundCloud"]["url"], "https://soundcloud.com")
-        self.assertEqual(grp_by_name["📱 TikTok"]["url"], "https://www.tiktok.com")
-        self.assertEqual(grp_by_name["💻 GitHub"]["url"], "https://github.com")
+        for ui_name, auto_name, expected_url in [
+            ("🎬 YouTube", "🎬 Auto-YouTube-Fast", "https://www.youtube.com/generate_204"),
+            ("🎵 SoundCloud", "🎵 Auto-SoundCloud-Fast", "https://soundcloud.com"),
+            ("📱 TikTok", "📱 Auto-TikTok-Fast", "https://www.tiktok.com"),
+            ("✈️ Telegram", "✈️ Auto-TG-Stable", "http://cp.cloudflare.com/generate_204"),
+            ("💻 GitHub", "💻 Auto-GitHub-Fast", "https://github.com"),
+        ]:
+            self.assertEqual(grp_by_name[ui_name]["type"], "select")
+            self.assertEqual(grp_by_name[ui_name]["proxies"][0], auto_name)
+            self.assertTrue(grp_by_name[auto_name].get("hidden", False))
+            self.assertFalse(grp_by_name[auto_name].get("lazy", True))
+            self.assertEqual(grp_by_name[auto_name]["url"], expected_url)
         self.assertEqual(grp_by_name["🤖 Auto-AI-Stable"]["url"], "https://generativelanguage.googleapis.com")
+        self.assertEqual(
+            cfg.get("profile"),
+            {"store-selected": True, "store-fake-ip": True},
+        )
 
         # 4. Defaults
         self.assertEqual(grp_by_name["🏦 Banks"]["proxies"][0], "DIRECT")
@@ -602,6 +614,203 @@ class TestAegisCore(unittest.TestCase):
         self.assertIn("DOMAIN-SUFFIX,dreame.tech,🧹 Xiaomi Vacuum", rules)
         self.assertIn("DOMAIN-SUFFIX,roborock.com,🧹 Xiaomi Vacuum", rules)
         self.assertIn("GEOSITE,xiaomi,🧹 Xiaomi Vacuum", rules)
+
+    def test_fetch_all_subscriptions_deterministic_order(self):
+        """
+        Even when a later provider responds faster than an earlier one,
+        fetch_all_subscriptions must preserve input order so deduplication
+        and #2 name disambiguation never flip across updates.
+        """
+        import time
+
+        def slow_then_fast(sub, *args, **kwargs):
+            if sub["name"] == "SubA":
+                time.sleep(0.06)
+                return [{"name": "[SubA] Node", "server": "shared.example.com", "port": 443, "uuid": "u1", "type": "vless"}]
+            return [{"name": "[SubB] Node", "server": "shared.example.com", "port": 443, "uuid": "u1", "type": "vless"}]
+
+        subs = [
+            {"name": "SubA", "url": "https://a.example.com/sub"},
+            {"name": "SubB", "url": "https://b.example.com/sub"},
+        ]
+        with patch("sync.fetch_subscription", side_effect=slow_then_fast):
+            results = sync.fetch_all_subscriptions(subs, timeout=5)
+        self.assertEqual([p["name"] for p in results], ["[SubA] Node", "[SubB] Node"])
+        deduped = sync.deduplicate_proxies(results)
+        self.assertEqual(len(deduped), 1)
+        self.assertEqual(deduped[0]["name"], "[SubA] Node")
+
+    def test_sync_main_preserves_user_settings_and_select_order(self):
+        """
+        R2 regression: updating config via sync.main() must preserve user-edited
+        top-level settings, TUN/hosts/DNS customizations, and select-group
+        node ordering while updating proxies and enforcing AI killswitch.
+        """
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_path = os.path.join(tmpdir, "Aegis.yaml")
+            cfg_json_path = os.path.join(tmpdir, "config.json")
+            with open(cfg_json_path, "w", encoding="utf-8") as cf:
+                json.dump({
+                    "subscriptions": [{"name": "TestSub", "url": "https://example.com/sub"}],
+                    "options": {"output_file": out_path}
+                }, cf)
+
+            existing_yaml = {
+                "mixed-port": 7897,
+                "socks-port": 7898,
+                "mode": "global",
+                "log-level": "debug",
+                "ipv6": True,
+                "unified-delay": False,
+                "profile": {"store-selected": True, "store-fake-ip": True},
+                "tun": {
+                    "enable": False,
+                    "mtu": 1500,
+                    "strict-route": False,
+                    "route-exclude-address": ["192.168.0.0/24"],
+                },
+                "hosts": {"nas.local": "192.168.0.50"},
+                "dns": {
+                    "nameserver": ["192.168.0.20"],
+                    "fake-ip-filter": ["*.custom.local"],
+                    "nameserver-policy": {
+                        "+.ru": "192.168.0.20",
+                        "+.custom.local": "192.168.0.20",
+                        "+.youtube.com": "https://dns.google/dns-query#🤖 AI-Max-Trust",
+                    },
+                },
+                "proxy-groups": [
+                    {
+                        "name": "🎬 YouTube",
+                        "type": "select",
+                        "proxies": ["[TestSub] 🇫🇮 Finland", "[TestSub] StaleNode", "🎬 Auto-YouTube-Fast", "Auto-Fallback"],
+                    },
+                    {
+                        "name": "🤖 AI-Services",
+                        "type": "select",
+                        "proxies": ["[TestSub] 🇺🇸 USA", "DIRECT", "🤖 AI-Max-Trust", "REJECT"],
+                    },
+                ],
+            }
+            with open(out_path, "w", encoding="utf-8") as ef:
+                yaml.dump(existing_yaml, ef, allow_unicode=True, sort_keys=False)
+
+            fresh_proxies = [
+                {"name": "[TestSub] 🇺🇸 USA", "type": "vless", "server": "us.example.com", "port": 443, "uuid": "u1"},
+                {"name": "[TestSub] 🇫🇮 Finland", "type": "vless", "server": "fi.example.com", "port": 443, "uuid": "u2"},
+                {"name": "[TestSub] 🇩🇪 Germany", "type": "vless", "server": "de.example.com", "port": 443, "uuid": "u3"},
+            ]
+
+            real_dirname = os.path.dirname
+            with patch("sync.os.path.dirname", return_value=tmpdir), \
+                 patch("sync.fetch_all_subscriptions", return_value=fresh_proxies), \
+                 patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("SUBSCRIPTIONS", None)
+                os.environ.pop("OUTPUT_FILE", None)
+                rc = sync.main()
+            self.assertEqual(rc, 0)
+
+            with open(out_path, "r", encoding="utf-8") as rf:
+                updated = yaml.safe_load(rf)
+
+            self.assertEqual(updated["mixed-port"], 7897)
+            self.assertEqual(updated["socks-port"], 7898)
+            self.assertEqual(updated["mode"], "global")
+            self.assertEqual(updated["log-level"], "debug")
+            self.assertTrue(updated["ipv6"])
+            self.assertFalse(updated["unified-delay"])
+            self.assertFalse(updated["tun"]["enable"])
+            self.assertEqual(updated["tun"]["mtu"], 1500)
+            self.assertIn("192.168.0.0/24", updated["tun"]["route-exclude-address"])
+            self.assertEqual(updated["hosts"]["nas.local"], "192.168.0.50")
+            self.assertEqual(updated["hosts"]["dns.google"], "8.8.8.8")
+            self.assertEqual(updated["dns"]["nameserver"], ["192.168.0.20"])
+            self.assertIn("*.custom.local", updated["dns"]["fake-ip-filter"])
+            self.assertEqual(updated["dns"]["nameserver-policy"]["+.ru"], "192.168.0.20")
+            self.assertEqual(updated["dns"]["nameserver-policy"]["+.custom.local"], "192.168.0.20")
+            self.assertNotIn("+.youtube.com", updated["dns"]["nameserver-policy"])
+            self.assertEqual(
+                updated["dns"]["nameserver-policy"]["+.aicode.googleapis.com"],
+                "https://dns.google/dns-query#🤖 AI-Max-Trust",
+            )
+
+            yt_grp = next(g for g in updated["proxy-groups"] if g["name"] == "🎬 YouTube")
+            self.assertEqual(yt_grp["type"], "select")
+            self.assertEqual(yt_grp["proxies"][0], "[TestSub] 🇫🇮 Finland")
+            self.assertNotIn("[TestSub] StaleNode", yt_grp["proxies"])
+            self.assertIn("[TestSub] 🇩🇪 Germany", yt_grp["proxies"])
+
+            ai_grp = next(g for g in updated["proxy-groups"] if g["name"] == "🤖 AI-Services")
+            self.assertEqual(ai_grp["proxies"][0], "[TestSub] 🇺🇸 USA")
+            self.assertNotIn("DIRECT", ai_grp["proxies"])
+            self.assertIn("REJECT", ai_grp["proxies"])
+
+    def test_youtube_and_ai_decoupled_and_antigravity_unified(self):
+        """
+        R3 regression: GEOSITE,google / GEOIP,google must never hijack YouTube
+        before 🎬 YouTube rules, and all Antigravity/Google auth endpoints
+        must route uniformly through Aegis-Antigravity without splitting across locations.
+        """
+        sample_proxies = [
+            {"name": "🇺🇸 USA 1", "type": "vless", "server": "us1.com", "port": 443, "uuid": "u1"},
+            {"name": "🇺🇸 USA 2", "type": "vless", "server": "us2.com", "port": 443, "uuid": "u2"},
+            {"name": "🇫🇮 Finland 1", "type": "vless", "server": "fi1.com", "port": 443, "uuid": "u3"},
+        ]
+        cfg = sync.build_mihomo_config(sample_proxies)
+        rules = cfg["rules"]
+
+        # 1. Google catch-all must NEVER route to 🤖 AI-Services
+        self.assertNotIn("GEOSITE,google,🤖 AI-Services", rules)
+        self.assertNotIn("GEOIP,google,🤖 AI-Services", rules)
+        self.assertNotIn("GEOIP,google,🤖 AI-Services,no-resolve", rules)
+
+        # 2. YouTube rules must precede general Google catch-all rules
+        self.assertIn("GEOSITE,youtube,🎬 YouTube", rules)
+        self.assertIn("DOMAIN-SUFFIX,youtube.com,🎬 YouTube", rules)
+        self.assertIn("DOMAIN-SUFFIX,googlevideo.com,🎬 YouTube", rules)
+        self.assertIn("DOMAIN-SUFFIX,yt3.googleusercontent.com,🎬 YouTube", rules)
+        self.assertIn("DOMAIN,youtubei.googleapis.com,🎬 YouTube", rules)
+        self.assertIn("GEOSITE,google,PROXY", rules)
+        self.assertIn("GEOIP,google,PROXY,no-resolve", rules)
+        self.assertLess(rules.index("GEOSITE,youtube,🎬 YouTube"), rules.index("GEOSITE,google,PROXY"))
+        self.assertLess(rules.index("DOMAIN-SUFFIX,youtube.com,🎬 YouTube"), rules.index("GEOSITE,google,PROXY"))
+        self.assertLess(rules.index("DOMAIN-SUFFIX,ru,DIRECT"), rules.index("GEOSITE,google,PROXY"))
+        self.assertLess(rules.index("GEOIP,google,PROXY,no-resolve"), rules.index("MATCH,PROXY"))
+
+        # 3. All Antigravity & companion auth/API domains must unify in Aegis-Antigravity
+        expected_ag_domains = [
+            "cloudcode-pa.googleapis.com",
+            "daily-cloudcode-pa.googleapis.com",
+            "aicode.googleapis.com",
+            "antigravity-unleash.goog",
+            "antigravity-pa.googleapis.com",
+            "antigravity.googleapis.com",
+            "cloudaicompanion.googleapis.com",
+            "aisandbox-pa.googleapis.com",
+            "jetski-webchannel.googleapis.com",
+            "alkalimakersuite-pa.clients6.google.com",
+            "alkalimakersuite-pa.googleapis.com",
+            "play.googleapis.com",
+            "lh3.googleusercontent.com",
+            "accounts.google.com",
+            "oauth2.googleapis.com",
+            "signaler-pa.clients6.google.com",
+            "www.googleapis.com",
+            "apis.google.com",
+            "iam.googleapis.com",
+        ]
+        ns_policy = cfg["dns"]["nameserver-policy"]
+        for d in expected_ag_domains:
+            self.assertIn(f"DOMAIN,{d},Aegis-Antigravity", rules)
+            self.assertIn(f"DOMAIN-SUFFIX,{d},Aegis-Antigravity", rules)
+            self.assertNotIn(f"DOMAIN,{d},Aegis-Google-AI", rules)
+            self.assertEqual(ns_policy.get(f"+.{d}"), "https://dns.google/dns-query#🤖 AI-Max-Trust")
+
+        # 4. YouTube domains must NOT be pinned to AI DoH policy
+        for yt_dom in ["+.youtube.com", "+.googlevideo.com", "+.ytimg.com", "+.youtu.be", "geosite:youtube"]:
+            self.assertNotIn(yt_dom, ns_policy)
 
 if __name__ == "__main__":
     unittest.main()

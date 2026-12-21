@@ -52,11 +52,49 @@ function main(config) {
     const old = groups.find(g => g.name === group.name);
     if (old) Object.assign(old, group); else groups.push(group);
   };
+  for (const [catName, autoName] of [
+    ['🎬 YouTube', '🎬 Auto-YouTube-Fast'],
+    ['🎵 SoundCloud', '🎵 Auto-SoundCloud-Fast'],
+    ['📱 TikTok', '📱 Auto-TikTok-Fast'],
+    ['✈️ Telegram', '✈️ Auto-TG-Stable'],
+    ['💻 GitHub', '💻 Auto-GitHub-Fast']
+  ]) {
+    const catGrp = groups.find(g => g.name === catName);
+    if (!catGrp || catGrp.type === 'select') continue;
+    const origProxies = (catGrp.proxies || []).filter(p => p !== autoName);
+    if (!groups.find(g => g.name === autoName)) {
+      const autoGrp = {
+        name: autoName,
+        type: catGrp.type || 'url-test',
+        proxies: [...origProxies],
+        url: catGrp.url || 'http://cp.cloudflare.com/generate_204',
+        interval: catGrp.interval ?? 30,
+        timeout: catGrp.timeout ?? 3000,
+        lazy: false,
+        'max-failed-times': catGrp['max-failed-times'] ?? 2,
+        hidden: true,
+        ...('tolerance' in catGrp ? { tolerance: catGrp.tolerance } : {}),
+        ...('expected-status' in catGrp ? { 'expected-status': catGrp['expected-status'] } : {})
+      };
+      groups.push(autoGrp);
+    }
+    const defaults = [autoName, ...['Auto-Fallback', '🛡️ Mobile-Bypass'].filter(d => groups.some(g => g.name === d))];
+    for (const k of Object.keys(catGrp)) delete catGrp[k];
+    Object.assign(catGrp, {
+      name: catName,
+      type: 'select',
+      proxies: [...defaults, ...origProxies.filter(p => !defaults.includes(p))]
+    });
+  }
   for (const [name, reserveName, key, interval, lazy] of [
     ['Auto-Fallback', 'Aegis-Reserve', 'primary_nodes', 30, false],
     ['🛡️ Mobile-Bypass', 'Aegis-Mobile-Reserve', 'mobile_nodes', 30, false],
     ['🤖 Auto-AI-Stable', 'Aegis-AI-Reserve', 'ai_nodes', 60, false],
+    ['🎬 Auto-YouTube-Fast', '🎬 YouTube-Reserve', 'media_nodes', 30, false],
+    ['🎵 Auto-SoundCloud-Fast', '🎵 SoundCloud-Reserve', 'media_nodes', 60, false],
+    ['📱 Auto-TikTok-Fast', '📱 TikTok-Reserve', 'primary_nodes', 60, false],
     ['✈️ Auto-TG-Stable', '✈️ TG-Reserve', 'tg_nodes', 30, false],
+    ['💻 Auto-GitHub-Fast', '💻 GitHub-Reserve', 'dev_nodes', 30, false],
     ['💬 Auto-Discord-Stable', '💬 Discord-Reserve', 'discord_nodes', 30, false],
     ['💻 Auto-Dev-Stable', '💻 Dev-Reserve', 'dev_nodes', 30, false],
     ['🎬 Auto-Media-Fast', '🎬 Media-Reserve', 'media_nodes', 30, false],
@@ -115,9 +153,7 @@ function main(config) {
 
     const aiSrv = groups.find(g => g.name === '🤖 AI-Services' || g.name === '🤖 Gemini');
     if (aiSrv) {
-      if ((aiSrv.proxies || []).includes('🤖 AI-Max-Trust')) {
-        aiSrv.proxies = ['🤖 AI-Max-Trust', ...aiSrv.proxies.filter(p => p !== '🤖 AI-Max-Trust')];
-      } else {
+      if (!(aiSrv.proxies || []).includes('🤖 AI-Max-Trust')) {
         aiSrv.proxies = ['🤖 AI-Max-Trust', ...(aiSrv.proxies || [])];
       }
     }
@@ -129,17 +165,55 @@ function main(config) {
       proxies.push('REJECT');
     }
     proxies = [...new Set(proxies)];
-    if (proxies.includes('🤖 AI-Max-Trust')) {
-      proxies = ['🤖 AI-Max-Trust', ...proxies.filter(p => p !== '🤖 AI-Max-Trust')];
-    }
     aiSrv.proxies = proxies;
   }
   if (ai) {
     const rules = config.rules || [];
     const serviceRules = [];
+    const domainOwner = {};
     for (const [name, url, expected, domains] of [
-      ['Aegis-Antigravity', 'https://daily-cloudcode-pa.googleapis.com/', '404', ['cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com']],
-      ['Aegis-Google-AI', 'https://generativelanguage.googleapis.com', '404', ['gemini.google.com', 'aistudio.google.com', 'alkalimakersuite-pa.clients6.google.com', 'alkalimakersuite-pa.googleapis.com', 'jetski-webchannel.googleapis.com', 'makersuite.google.com', 'generativelanguage.googleapis.com', 'ai.google.dev', 'console.cloud.google.com', 'cloud.google.com', 'cloudresourcemanager.googleapis.com', 'cloudconsole-pa.clients6.google.com', 'serviceusage.googleapis.com', 'developerprofiles-pa.googleapis.com', 'cloudbilling.googleapis.com', 'apikeys.googleapis.com', 'iam.googleapis.com', 'apis.google.com', 'www.googleapis.com']],
+      ['Aegis-Antigravity', 'https://daily-cloudcode-pa.googleapis.com/', '404', [
+        'cloudcode-pa.googleapis.com',
+        'daily-cloudcode-pa.googleapis.com',
+        'aicode.googleapis.com',
+        'aicode.clients.google.com',
+        'aicode.clients6.google.com',
+        'antigravity-pa.googleapis.com',
+        'antigravity.googleapis.com',
+        'antigravity.static.usercontent.goog',
+        'antigravity-unleash.goog',
+        'cloudaicompanion.googleapis.com',
+        'aisandbox-pa.googleapis.com',
+        'waa-pa.clients6.google.com',
+        'jetski-webchannel.googleapis.com',
+        'alkalimakersuite-pa.clients6.google.com',
+        'alkalimakersuite-pa.googleapis.com',
+        'play.googleapis.com',
+        'lh3.googleusercontent.com',
+        'accounts.google.com',
+        'oauth2.googleapis.com',
+        'signaler-pa.clients6.google.com',
+        'people-pa.googleapis.com',
+        'www.googleapis.com',
+        'apis.google.com',
+        'iam.googleapis.com'
+      ]],
+      ['Aegis-Google-AI', 'https://generativelanguage.googleapis.com', '404', [
+        'gemini.google.com',
+        'aistudio.google.com',
+        'makersuite.google.com',
+        'generativelanguage.googleapis.com',
+        'ai.google.dev',
+        'console.cloud.google.com',
+        'cloud.google.com',
+        'cloudresourcemanager.googleapis.com',
+        'cloudconsole-pa.clients6.google.com',
+        'serviceusage.googleapis.com',
+        'developerprofiles-pa.googleapis.com',
+        'cloudbilling.googleapis.com',
+        'apikeys.googleapis.com',
+        'proactivebackend-pa.googleapis.com'
+      ]],
       ['Aegis-Claude', 'https://api.anthropic.com/', '404', ['api.anthropic.com']],
       ['Aegis-OpenAI', 'https://api.openai.com/v1/models', '401', ['api.openai.com']]
     ]) {
@@ -152,12 +226,21 @@ function main(config) {
         proxies = ['REJECT'];
       }
       upsert({name, type: 'fallback', proxies, url, 'expected-status': expected,
-        interval: isAiService ? 60 : 120, timeout: isAiService ? 7000 : 5000, lazy: !isAiService, 'max-failed-times': 2, hidden: true});
+        interval: isAiService ? 60 : 120, timeout: isAiService ? 7000 : 5000, lazy: !isAiService, 'max-failed-times': 3, hidden: true});
       for (const domain of domains) {
+        domainOwner[domain] = name;
         serviceRules.push(`DOMAIN,${domain},${name}`);
         serviceRules.push(`DOMAIN-SUFFIX,${domain},${name}`);
       }
     }
+    const serviceGroupNames = new Set(['Aegis-Antigravity', 'Aegis-Google-AI', 'Aegis-Claude', 'Aegis-OpenAI']);
+    const cleanedRules = rules.filter(rule => {
+      const parts = rule.split(',').map(p => p.trim());
+      return !(parts.length >= 3 && ['DOMAIN', 'DOMAIN-SUFFIX'].includes(parts[0])
+        && Object.prototype.hasOwnProperty.call(domainOwner, parts[1])
+        && serviceGroupNames.has(parts[2]) && parts[2] !== domainOwner[parts[1]]);
+    });
+    rules.splice(0, rules.length, ...cleanedRules);
     let index = rules.findIndex(r => r.includes('🤖 AI-Services') || r.includes('🤖 Gemini') || r.startsWith('MATCH,'));
     if (index < 0) index = rules.length;
     rules.splice(index, 0, ...serviceRules.filter(rule => !rules.includes(rule)));
@@ -167,21 +250,47 @@ function main(config) {
     'openai', 'chatgpt', 'anthropic', 'claude', 'gemini', 'deepmind',
     'deepseek', 'perplexity', 'mistral', 'cloudcode-pa', 'generativelanguage',
     'aistudio', 'makersuite', 'alkalimakersuite', 'jetski-webchannel',
-    'openrouter', 'groq', 'x.ai', 'grok'
+    'openrouter', 'groq', 'x.ai', 'grok', 'aicode', 'antigravity',
+    'cloudaicompanion', 'aisandbox-pa', 'proactivebackend'
   ];
   if (config.rules) {
-    config.rules = config.rules.map(r => {
+    let relocateGoogleCatchall = false;
+    const sanitizedRules = [];
+    for (const r of config.rules) {
       const parts = r.split(',').map(p => p.trim());
+      if (parts.length >= 3 && ['GEOSITE', 'GEOIP'].includes(parts[0].toUpperCase())
+        && parts[1].toLowerCase() === 'google'
+        && ['🤖 AI-Services', '🤖 Gemini'].includes(parts[2])) {
+        relocateGoogleCatchall = true;
+        continue;
+      }
       if (parts.length >= 3 && parts[2] === 'DIRECT') {
         const pattern = parts[1].toLowerCase();
         if (aiKeywords.some(k => pattern.includes(k))) {
           parts[2] = 'REJECT';
-          return parts.join(',');
+          sanitizedRules.push(parts.join(','));
+          continue;
         }
       }
-      return r;
-    });
+      sanitizedRules.push(r);
+    }
+    if (relocateGoogleCatchall) {
+      let matchIdx = sanitizedRules.findIndex(r => r.startsWith('MATCH,'));
+      if (matchIdx < 0) matchIdx = sanitizedRules.length;
+      for (const fallbackRule of ['GEOSITE,google,PROXY', 'GEOIP,google,PROXY,no-resolve']) {
+        if (!sanitizedRules.includes(fallbackRule)) {
+          sanitizedRules.splice(matchIdx, 0, fallbackRule);
+          matchIdx += 1;
+        }
+      }
+    }
+    config.rules = sanitizedRules;
   }
+  if (!config.profile || typeof config.profile !== 'object') {
+    config.profile = {};
+  }
+  if (!('store-selected' in config.profile)) config.profile['store-selected'] = true;
+  if (!('store-fake-ip' in config.profile)) config.profile['store-fake-ip'] = true;
   if (config.dns) {
     config.hosts = config.hosts || {};
     if (!config.hosts['dns.google']) {
@@ -197,12 +306,21 @@ function main(config) {
       '+.perplexity.ai', '+.mistral.ai', '+.deepseek.com',
       '+.openrouter.ai', '+.x.ai', '+.grok.com',
       '+.cloudcode-pa.googleapis.com', '+.daily-cloudcode-pa.googleapis.com',
+      '+.aicode.googleapis.com', '+.aicode.clients.google.com', '+.aicode.clients6.google.com',
+      '+.antigravity-unleash.goog', '+.antigravity-pa.googleapis.com',
+      '+.antigravity.googleapis.com', '+.antigravity.static.usercontent.goog',
+      '+.cloudaicompanion.googleapis.com', '+.aisandbox-pa.googleapis.com',
+      '+.waa-pa.clients6.google.com',
       '+.proactivebackend-pa.googleapis.com', '+.alkalimakersuite-pa.clients6.google.com',
       '+.alkalimakersuite-pa.googleapis.com', '+.jetski-webchannel.googleapis.com',
       '+.makersuite.google.com', '+.console.cloud.google.com',
       '+.cloudresourcemanager.googleapis.com', '+.cloudconsole-pa.clients6.google.com',
       '+.serviceusage.googleapis.com', '+.developerprofiles-pa.googleapis.com',
       '+.cloudbilling.googleapis.com', '+.apikeys.googleapis.com',
+      '+.play.googleapis.com', '+.lh3.googleusercontent.com',
+      '+.oauth2.googleapis.com', '+.accounts.google.com',
+      '+.signaler-pa.clients6.google.com', '+.people-pa.googleapis.com',
+      '+.www.googleapis.com', '+.apis.google.com', '+.iam.googleapis.com',
       'geosite:openai', 'geosite:anthropic', 'geosite:google-gemini'
     ];
     for (const d of aiDnsDomains) {
