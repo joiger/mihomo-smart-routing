@@ -25,6 +25,23 @@ class PrivateRulesTests(unittest.TestCase):
 
     def test_build_mihomo_config_includes_private_rules(self):
         import sync
-        cfg = sync.build_mihomo_config([], user_options={"private_rules": ["DOMAIN,test.example.com,DIRECT"]})
+        cfg = sync.build_mihomo_config([], user_options={
+            "private_rules": ["DOMAIN,test.example.com,DIRECT"],
+            "private_fake_ip_filter": ["+.test.example.com"],
+        })
         self.assertEqual(cfg["rules"][0], "DOMAIN,test.example.com,DIRECT")
+        self.assertIn("+.test.example.com", cfg["dns"]["fake-ip-filter"])
+
+    def test_merge_private_fake_ip_filter(self):
+        ov = 'rules: ["DOMAIN-SUFFIX,example.org,DIRECT"]\ndns:\n  fake-ip-filter:\n    - "+.example.org"\n'
+        first = merge_private_rules(self.config, ov)
+        parsed = yaml.safe_load(first)
+        self.assertEqual(parsed['rules'][0], 'DOMAIN-SUFFIX,example.org,DIRECT')
+        self.assertEqual(parsed['dns']['fake-ip-filter'], ['+.example.org'])
+        self.assertEqual(first, merge_private_rules(first, ov))
+
+    def test_merge_private_fake_ip_filter_only(self):
+        ov = 'fake-ip-filter:\n  - "+.example.net"\n'
+        parsed = yaml.safe_load(merge_private_rules(self.config, ov))
+        self.assertEqual(parsed['dns']['fake-ip-filter'], ['+.example.net'])
 

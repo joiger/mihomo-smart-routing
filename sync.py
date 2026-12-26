@@ -1652,13 +1652,13 @@ def build_mihomo_config(unique_proxies, user_options=None):
                 "77.88.8.8",
                 "77.88.8.1"
             ],
-            "fake-ip-filter": [
+            "fake-ip-filter": list(dict.fromkeys([
                 "*.lan", "*.local", "localhost", "time.*", "ntp.*",
                 "+.pool.ntp.org", "stun.*", "*.msftconnecttest.com", "*.msftncsi.com",
                 "connectivitycheck.gstatic.com", "connectivitycheck.android.com",
                 "clients3.google.com", "+.clients.google.com", "*.push.apple.com",
                 "*.artemida.digital", "*.artemida.live", "*.test-cdn-kkk.com", "*.lizeg.ru"
-            ]
+            ] + [x for x in opts.get("private_fake_ip_filter", []) if isinstance(x, str)]))
         },
         "proxies": unique_proxies,
         "proxy-groups": proxy_groups,
