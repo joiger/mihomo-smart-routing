@@ -1,17 +1,47 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+const HOME_DIR = os.homedir();
+const APPDATA_DIR = process.env.APPDATA || path.join(HOME_DIR, 'AppData', 'Roaming');
+const LOCALAPPDATA_DIR = process.env.LOCALAPPDATA || path.join(HOME_DIR, 'AppData', 'Local');
+const CLASH_DIR = path.join(APPDATA_DIR, 'io.github.clash-verge-rev.clash-verge-rev');
+
+function resolveActiveClashProfile() {
+  if (process.env.AEGIS_CLASH_PROFILE) {
+    return process.env.AEGIS_CLASH_PROFILE;
+  }
+  const profilesYaml = path.join(CLASH_DIR, 'profiles.yaml');
+  if (fs.existsSync(profilesYaml)) {
+    try {
+      const content = fs.readFileSync(profilesYaml, 'utf8');
+      const m = content.match(/^current:\s*([^\r\n#]+)/m);
+      if (m) {
+        const currentId = m[1].trim().replace(/^['"]|['"]$/g, '');
+        if (currentId) {
+          return path.join(CLASH_DIR, 'profiles', `${currentId}.yaml`);
+        }
+      }
+    } catch {}
+  }
+  return '';
+}
 
 const PATHS = {
-  unlockerReport: 'C:\\Users\\hitsugi ni ochita\\Desktop\\Antigravity Unlocker - отчёт.txt',
-  unlockerGate: path.join(process.env.LOCALAPPDATA || '', 'AGUnlocker', 'gate.json'),
-  languageServerLog: 'C:\\Users\\hitsugi ni ochita\\AppData\\Roaming\\Antigravity\\logs\\language_server.log',
-  clashLog: 'C:\\Users\\hitsugi ni ochita\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\logs\\latest.log',
-  clashConfig: 'C:\\Users\\hitsugi ni ochita\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\clash-verge.yaml',
-  activeProfile: 'C:\\Users\\hitsugi ni ochita\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\profiles\\RjThMmU4TCJ9.yaml',
-  diagnosticsDir: 'c:\\Users\\hitsugi ni ochita\\Documents\\antigravity\\router\\diagnostics',
-  syncScript: 'c:\\Users\\hitsugi ni ochita\\Documents\\antigravity\\router\\sync.py'
+  unlockerReport: process.env.AEGIS_UNLOCKER_REPORT || path.join(HOME_DIR, 'Desktop', 'Antigravity Unlocker - отчёт.txt'),
+  unlockerGate: path.join(LOCALAPPDATA_DIR, 'AGUnlocker', 'gate.json'),
+  languageServerLog: process.env.AEGIS_LS_LOG || path.join(APPDATA_DIR, 'Antigravity', 'logs', 'language_server.log'),
+  clashLog: path.join(CLASH_DIR, 'logs', 'latest.log'),
+  clashConfig: path.join(CLASH_DIR, 'clash-verge.yaml'),
+  get activeProfile() { return resolveActiveClashProfile(); },
+  diagnosticsDir: path.join(REPO_ROOT, 'diagnostics'),
+  syncScript: path.join(REPO_ROOT, 'sync.py')
 };
 
 let lastTriageTime = 0;
@@ -170,6 +200,34 @@ export function diagnose(logs) {
   };
 }
 
+export function pruneOldIncidents(dir = PATHS.diagnosticsDir, { maxFiles = 100, maxAgeDays = 7, now = Date.now() } = {}) {
+  if (!fs.existsSync(dir)) return 0;
+  const cutoffMs = now - maxAgeDays * 86400 * 1000;
+  const entries = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.startsWith('incident_') || !name.endsWith('.md')) continue;
+    const fullPath = path.join(dir, name);
+    try {
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile()) continue;
+      entries.push({ fullPath, mtimeMs: stat.mtimeMs, name });
+    } catch {}
+  }
+  // Sort newest first (filename is ISO timestamp, fallback mtimeMs)
+  entries.sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.name.localeCompare(a.name));
+  let removed = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (i >= maxFiles || entry.mtimeMs < cutoffMs) {
+      try {
+        fs.unlinkSync(entry.fullPath);
+        removed++;
+      } catch {}
+    }
+  }
+  return removed;
+}
+
 export function generateReport(logs, diagnosis) {
   if (!fs.existsSync(PATHS.diagnosticsDir)) {
     fs.mkdirSync(PATHS.diagnosticsDir, { recursive: true });
@@ -218,6 +276,7 @@ ${logs.clashTail.split('\n').slice(-15).join('\n')}
 `;
 
   fs.writeFileSync(reportPath, content, 'utf8');
+  pruneOldIncidents(PATHS.diagnosticsDir);
 
   const jsonPayload = {
     timestamp: new Date().toISOString(),
@@ -249,10 +308,11 @@ export function applyFix(rootCause) {
     }
 
     // 2. Touch active profile to force Clash Verge reload
-    if (fs.existsSync(PATHS.activeProfile)) {
+    const activeProfile = PATHS.activeProfile;
+    if (activeProfile && fs.existsSync(activeProfile)) {
       const time = new Date();
-      fs.utimesSync(PATHS.activeProfile, time, time);
-      result.actionsTaken.push('Профиль RjThMmU4TCJ9.yaml обновлен (отправлен сигнал перезагрузки в Clash Verge).');
+      fs.utimesSync(activeProfile, time, time);
+      result.actionsTaken.push(`Профиль ${path.basename(activeProfile)} обновлен (отправлен сигнал перезагрузки в Clash Verge).`);
     }
 
     if (fs.existsSync(PATHS.clashConfig)) {

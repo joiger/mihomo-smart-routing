@@ -1,6 +1,8 @@
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { runTriageIfCooldownPassed, applyFix, harvestLogs, currentModelEvent, currentRegionBlocked } from './incident_auto_triage.mjs';
 
 process.on('uncaughtException', (err) => {
@@ -10,8 +12,10 @@ process.on('unhandledRejection', (reason) => {
   console.error('[Aegis Watcher] Unhandled Rejection:', reason);
 });
 
-const LOG_PATH = 'C:\\Users\\hitsugi ni ochita\\AppData\\Roaming\\Antigravity\\logs\\language_server.log';
-const UNLOCKER_REPORT = 'C:\\Users\\hitsugi ni ochita\\Desktop\\Antigravity Unlocker - отчёт.txt';
+const HOME_DIR = os.homedir();
+const APPDATA_DIR = process.env.APPDATA || path.join(HOME_DIR, 'AppData', 'Roaming');
+const LOG_PATH = process.env.AEGIS_LS_LOG || path.join(APPDATA_DIR, 'Antigravity', 'logs', 'language_server.log');
+const UNLOCKER_REPORT = process.env.AEGIS_UNLOCKER_REPORT || path.join(HOME_DIR, 'Desktop', 'Antigravity Unlocker - отчёт.txt');
 const HTTP_PORT = 9750;
 const PROXY_PORT = 7897;
 

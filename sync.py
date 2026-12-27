@@ -16,6 +16,7 @@ import concurrent.futures
 import requests
 import yaml
 import re
+import tempfile
 
 class NoAliasDumper(yaml.SafeDumper):
     def ignore_aliases(self, data):
@@ -1255,14 +1256,26 @@ def build_mihomo_config(unique_proxies, user_options=None):
     opts = user_options or {}
 
     # Adaptive Telemetry Prioritization (Wi-Fi vs Cellular & Geo-block penalization)
+    disable_telemetry = os.getenv("AEGIS_DISABLE_TELEMETRY", "").strip().lower() in ("1", "true", "yes")
     try:
-        from telemetry_db import get_prioritized_proxies, detect_current_network_type, recalculate_scores, DEFAULT_DB_PATH
-        if os.path.exists(DEFAULT_DB_PATH):
-            recalculate_scores(DEFAULT_DB_PATH)
-            current_net = opts.get("network_type") or detect_current_network_type()
-            fallback_proxies = get_prioritized_proxies(fallback_proxies, network_type=current_net, category="general", db_path=DEFAULT_DB_PATH)
-            mobile_proxies = get_prioritized_proxies(mobile_proxies, network_type="cellular", category="general", db_path=DEFAULT_DB_PATH)
-            ai_proxies = get_prioritized_proxies(ai_proxies, network_type=current_net, category="ai", db_path=DEFAULT_DB_PATH)
+        if not disable_telemetry and "telemetry_db_path" in opts and opts["telemetry_db_path"] is None:
+            disable_telemetry = True
+        if not disable_telemetry:
+            from telemetry_db import (
+                get_prioritized_proxies,
+                detect_current_network_type,
+                recalculate_scores,
+                load_scores_map,
+                DEFAULT_DB_PATH,
+            )
+            db_path = opts.get("telemetry_db_path", DEFAULT_DB_PATH)
+            if db_path and os.path.exists(db_path):
+                recalculate_scores(db_path)
+                scores_map = load_scores_map(db_path)
+                current_net = opts.get("network_type") or detect_current_network_type()
+                fallback_proxies = get_prioritized_proxies(fallback_proxies, network_type=current_net, category="general", db_path=db_path, scores_map=scores_map)
+                mobile_proxies = get_prioritized_proxies(mobile_proxies, network_type="cellular", category="general", db_path=db_path, scores_map=scores_map)
+                ai_proxies = get_prioritized_proxies(ai_proxies, network_type=current_net, category="ai", db_path=db_path, scores_map=scores_map)
     except Exception:
         # Graceful fallback to static priority tiers
         pass
@@ -1289,7 +1302,7 @@ def build_mihomo_config(unique_proxies, user_options=None):
             "name": "Auto-Fallback",
             "type": "fallback",
             "url": "http://cp.cloudflare.com/generate_204",
-            "interval": 20,
+            "interval": 30,
             "timeout": 3000,
             "lazy": False,
             "max-failed-times": 2,
@@ -1300,7 +1313,7 @@ def build_mihomo_config(unique_proxies, user_options=None):
             "name": "🛡️ Mobile-Bypass",
             "type": "url-test",
             "url": "http://cp.cloudflare.com/generate_204",
-            "interval": 20,
+            "interval": 30,
             "timeout": 3000,
             "tolerance": 50,
             "lazy": False,
@@ -1944,8 +1957,20 @@ def main():
             except Exception as e:
                 print(f"[!] Warning: Could not parse existing config '{expanded}' ({_sanitize_error(e)}). Writing fresh config.")
         print(f"[INFO] Writing config to: {expanded}")
-        with open(expanded, "w", encoding="utf-8") as f:
-            yaml.dump(cfg_to_write, f, Dumper=NoAliasDumper, allow_unicode=True, sort_keys=False, default_flow_style=False, indent=2)
+        fd, tmp_path = tempfile.mkstemp(prefix=".aegis_", suffix=".tmp", dir=out_dir or None)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                yaml.dump(cfg_to_write, f, Dumper=NoAliasDumper, allow_unicode=True, sort_keys=False, default_flow_style=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, expanded)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            raise
             
     print("\n" + "="*50)
     print(f"SUCCESS: Aegis synced {len(subs)} subscriptions! Total proxies: {len(unique_proxies)}")

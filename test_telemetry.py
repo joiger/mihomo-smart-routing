@@ -326,6 +326,34 @@ class TestAegisTelemetry(unittest.TestCase):
         mt_no_us = next(g for g in cfg_no_us["proxy-groups"] if g["name"] == "🤖 AI-Max-Trust")
         self.assertEqual(len(mt_no_us["proxies"]), 2)
 
+    def test_recalculate_scores_prunes_stale_score_rows(self):
+        import time
+        import sqlite3
+        from telemetry_db import load_scores_map
+        now = int(time.time())
+        record_probe("FreshNode", 40, network_type="wifi", category="general", timestamp=now, db_path=self.temp_db_path)
+        record_probe("OldNode", 30, network_type="wifi", category="general", timestamp=now - 100, db_path=self.temp_db_path)
+        recalculate_scores(self.temp_db_path)
+
+        # Simulate OldNode ageing out of the 7-day rolling window
+        conn = sqlite3.connect(self.temp_db_path)
+        with conn:
+            conn.execute("DELETE FROM node_telemetry WHERE proxy_name = 'OldNode'")
+        conn.close()
+
+        recalculate_scores(self.temp_db_path)
+        scores_map = load_scores_map(self.temp_db_path)
+        self.assertIn("FreshNode", scores_map.get(("wifi", "general"), {}))
+        self.assertNotIn("OldNode", scores_map.get(("wifi", "general"), {}))
+
+        # When all telemetry ages out, node_scores must become completely empty
+        conn = sqlite3.connect(self.temp_db_path)
+        with conn:
+            conn.execute("DELETE FROM node_telemetry")
+        conn.close()
+        recalculate_scores(self.temp_db_path)
+        self.assertEqual(load_scores_map(self.temp_db_path), {})
+
 if __name__ == "__main__":
     unittest.main()
 

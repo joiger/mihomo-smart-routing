@@ -812,6 +812,18 @@ class TestAegisCore(unittest.TestCase):
         for yt_dom in ["+.youtube.com", "+.googlevideo.com", "+.ytimg.com", "+.youtu.be", "geosite:youtube"]:
             self.assertNotIn(yt_dom, ns_policy)
 
+    def test_build_mihomo_config_respects_telemetry_db_path_none(self):
+        sample_proxies = [
+            {"name": "🇫🇮 Finland 1", "type": "vless", "server": "fi1.com", "port": 443, "uuid": "u1"},
+            {"name": "🇩🇪 Germany 1", "type": "vless", "server": "de1.com", "port": 443, "uuid": "u2"},
+        ]
+        with patch("telemetry_db.recalculate_scores") as mock_recalc:
+            cfg = sync.build_mihomo_config(sample_proxies, user_options={"telemetry_db_path": None})
+        mock_recalc.assert_not_called()
+        groups = {g["name"]: g for g in cfg["proxy-groups"]}
+        self.assertEqual(groups["Auto-Fallback"]["interval"], 30)
+        self.assertEqual(groups["🛡️ Mobile-Bypass"]["interval"], 30)
+
 if __name__ == "__main__":
     unittest.main()
 
